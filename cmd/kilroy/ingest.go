@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/danshapiro/kilroy/internal/attractor/ingest"
-	"github.com/danshapiro/kilroy/internal/modelmeta"
 )
 
 var osExecutable = os.Executable
@@ -26,12 +25,15 @@ type ingestOptions struct {
 	repoPath     string
 	validate     bool
 	maxTurns     int
+	timeout      time.Duration
 }
 
 func parseIngestArgs(args []string) (*ingestOptions, error) {
 	opts := &ingestOptions{
-		model:    modelmeta.DefaultAnthropicModel,
+		model:    "claude-sonnet-4-5",
 		validate: true,
+		maxTurns: 15,
+		timeout:  15 * time.Minute,
 	}
 
 	var positional []string
@@ -71,6 +73,19 @@ func parseIngestArgs(args []string) (*ingestOptions, error) {
 				return nil, fmt.Errorf("--max-turns must be a positive integer")
 			}
 			opts.maxTurns = n
+		case "--timeout":
+			i++
+			if i >= len(args) {
+				return nil, fmt.Errorf("--timeout requires a value")
+			}
+			d, err := time.ParseDuration(args[i])
+			if err != nil {
+				return nil, fmt.Errorf("--timeout must be a valid duration (e.g., 15m, 30s): %w", err)
+			}
+			if d <= 0 {
+				return nil, fmt.Errorf("--timeout must be a positive duration")
+			}
+			opts.timeout = d
 		case "--no-validate":
 			opts.validate = false
 		default:
@@ -108,10 +123,11 @@ func attractorIngest(args []string) {
 		fmt.Fprintln(os.Stderr)
 		fmt.Fprintln(os.Stderr, "usage: kilroy attractor ingest [flags] <requirements>")
 		fmt.Fprintln(os.Stderr, "  --output, -o    Output .dot file path (default: stdout)")
-		fmt.Fprintf(os.Stderr, "  --model         LLM model (default: %s)\n", modelmeta.DefaultAnthropicModel)
+		fmt.Fprintln(os.Stderr, "  --model         LLM model (default: claude-sonnet-4-5)")
 		fmt.Fprintln(os.Stderr, "  --skill         Path to skill .md file (default: repo/binary auto-detect)")
 		fmt.Fprintln(os.Stderr, "  --repo          Repository root (default: cwd)")
 		fmt.Fprintln(os.Stderr, "  --max-turns     Max agentic turns for Claude (default: 15)")
+		fmt.Fprintln(os.Stderr, "  --timeout       Timeout for ingest (default: 15m)")
 		fmt.Fprintln(os.Stderr, "  --no-validate   Skip .dot validation")
 		os.Exit(1)
 	}
@@ -278,7 +294,7 @@ func runIngest(opts *ingestOptions) (string, error) {
 		return "", fmt.Errorf("no default skill file found; checked: %s; pass --skill <path>", strings.Join(candidates, ", "))
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), opts.timeout)
 	defer cancel()
 
 	result, err := ingest.Run(ctx, ingest.Options{
